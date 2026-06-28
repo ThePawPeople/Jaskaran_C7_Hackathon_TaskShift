@@ -1,0 +1,271 @@
+{
+  "name": "C7_B",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "score",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -912,
+        -224
+      ],
+      "id": "a3ead01a-ac9b-47e6-9412-cf7cd497578f",
+      "name": "Webhook",
+      "webhookId": "dd4f303f-aac9-41ee-8b25-808d40692cfd"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5.4-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-5.4-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You assign two scores per task. h_i = human necessity: how much trust, safety, legality, or client accountability keep a human in the loop (0 to 1). d_i = demand elasticity: whether cheaper AI output expands demand for this task rather than replacing it (0 to 1). Return JSON only: {\"tasks\": [{\"onet_task_id\": string, \"h_i\": number, \"d_i\": number, \"reason\": string}]}. Use the exact onet_task_id values provided."
+            },
+            {
+              "content": "={{ JSON.stringify($json.body.tasks.map(t => ({ onet_task_id: t.onet_task_id, description: t.description }))) }}"
+            }
+          ]
+        },
+        "simplify": false,
+        "builtInTools": {},
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        -704,
+        -224
+      ],
+      "id": "2ddd9385-a1cd-446d-902d-4707cb5f38db",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "X8QsiGcdFTc1OCB0",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const tasks = $('Webhook').first().json.body.tasks;\nconst modelResp = JSON.parse($json.output[0].content[0].text);\nconst modelArr = modelResp.tasks || modelResp;\nconst byId = {};\nfor (const m of modelArr) byId[String(m.onet_task_id)] = m;\n\nlet rows = tasks.map(t => {\n  const mid = byId[String(t.onet_task_id)] || {};\n  const h_i = mid.h_i === undefined ? 0.5 : Number(mid.h_i);\n  const d_i = mid.d_i === undefined ? 0.5 : Number(mid.d_i);\n  const incomplete = mid.h_i === undefined || mid.d_i === undefined;\n  return {\n    onet_task_id: t.onet_task_id,\n    description: t.description,\n    c_i: Number(t.c_i) || 0,\n    m_i: Number(t.m_i) || 0,\n    user_weight: Number(t.user_weight) || 0,\n    h_i, d_i, incomplete,\n    c_i_source: t.c_i_source, flagged: t.flagged\n  };\n});\n\nconst totalW = rows.reduce((s, r) => s + r.user_weight, 0);\nrows = rows.map(r => {\n  const uw = totalW > 0 ? r.user_weight / totalW : 1 / rows.length;\n  return { ...r, user_weight_norm: uw };\n});\n\nlet realised_exposure = 0;\nlet displacement_risk = 0;\nfor (const r of rows) {\n  realised_exposure += r.user_weight_norm * r.c_i * r.m_i;\n  displacement_risk += r.user_weight_norm * r.c_i * r.m_i * r.h_i * r.d_i;\n}\n\nconst climb_toward = [...rows]\n  .sort((a, b) => (b.h_i - a.h_i) || ((a.c_i * a.m_i) - (b.c_i * b.m_i)))\n  .slice(0, 3)\n  .map(r => ({ onet_task_id: r.onet_task_id, description: r.description, h_i: r.h_i, current_exposure: r.c_i * r.m_i }));\n\nconst any_incomplete = rows.some(r => r.incomplete);\nconst flagged_tasks = rows.filter(r => r.c_i_source === 'model_flagged' || r.flagged).map(r => r.onet_task_id);\n\nreturn [{ json: {\n  email_hash: $('Webhook').first().json.body.email_hash,\n  onet_code: $('Webhook').first().json.body.onet_code,\n  onet_title: $('Webhook').first().json.body.onet_title,\n  designation: $('Webhook').first().json.body.designation,\n  realised_exposure,\n  displacement_risk,\n  scored_tasks: rows,\n  climb_toward,\n  any_incomplete,\n  flagged_tasks\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -352,
+        -224
+      ],
+      "id": "bd0d29ac-bede-4035-a952-eebb15f279d1",
+      "name": "ScoreCalc"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5.4-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-5.4-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You write a climb-toward roadmap. Never doom framing. Return JSON only: {\"ai_native_role\": string, \"roadmap_text\": string}. ai_native_role is an AI-native reframing of the user's role. roadmap_text must contain: three climb-toward tasks, and one concrete action to take this week. Open the roadmap_text with this line: 'This is not a doom score. It shows where AI is already touching your real week, and which tasks you can climb toward to become more AI-native.'"
+            },
+            {
+              "content": "=Role: {{ $json.designation }} ({{ $json.onet_title }})\nRealised exposure: {{ $json.realised_exposure }}\nDisplacement risk: {{ $json.displacement_risk }}\nTop climb-toward tasks: {{ JSON.stringify($json.climb_toward) }}"
+            }
+          ]
+        },
+        "simplify": false,
+        "builtInTools": {},
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        -160,
+        -208
+      ],
+      "id": "f904dd62-c014-4324-9f57-2b1ce518506a",
+      "name": "Message a model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "X8QsiGcdFTc1OCB0",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const parsed = JSON.parse($json.output[0].content[0].text);\nreturn { json: {\n  ...$('ScoreCalc').first().json,\n  ai_native_role: parsed.ai_native_role,\n  roadmap_text: parsed.roadmap_text\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        -192
+      ],
+      "id": "7c335c41-81ff-4f35-8171-de5864cc5bc9",
+      "name": "ParseRoadmap"
+    },
+    {
+      "parameters": {
+        "tableId": "scores",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "user_email_hash",
+              "fieldValue": "={{ $json.email_hash }}"
+            },
+            {
+              "fieldId": "onet_code",
+              "fieldValue": "={{ $json.onet_code }}"
+            },
+            {
+              "fieldId": "realised_exposure",
+              "fieldValue": "={{ $json.realised_exposure }}"
+            },
+            {
+              "fieldId": "displacement_risk",
+              "fieldValue": "={{ $json.displacement_risk }}"
+            },
+            {
+              "fieldId": "ai_native_role",
+              "fieldValue": "={{ $json.ai_native_role }}"
+            },
+            {
+              "fieldId": "roadmap_text",
+              "fieldValue": "={{ $json.roadmap_text }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        336,
+        -192
+      ],
+      "id": "693c0d0e-6077-46d0-878d-89eb39775357",
+      "name": "Create a row",
+      "credentials": {
+        "supabaseApi": {
+          "id": "mx9vXpSJf5PgGNKP",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $('ParseRoadmap').first().json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        544,
+        -176
+      ],
+      "id": "8ae16f7c-d967-4e4b-b69a-636f0d47b1b6",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "ScoreCalc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ScoreCalc": {
+      "main": [
+        [
+          {
+            "node": "Message a model1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model1": {
+      "main": [
+        [
+          {
+            "node": "ParseRoadmap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ParseRoadmap": {
+      "main": [
+        [
+          {
+            "node": "Create a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a row": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "affc89e1-5cf9-40c9-8289-6e97f1f968fd",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "7267500c7df7f4788071601f648235368e5f541814fed06d6f43d830798551b6"
+  },
+  "id": "i2wEAmWO8N6m47TF",
+  "tags": []
+}

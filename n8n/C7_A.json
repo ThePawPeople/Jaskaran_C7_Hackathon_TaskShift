@@ -1,0 +1,282 @@
+{
+  "name": "C7_A",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1296,
+        -448
+      ],
+      "id": "199054b7-e2df-4ca9-8a15-823f8ca25060",
+      "name": "Webhook",
+      "webhookId": "ca6db2f3-9c7b-4920-8979-1d10efd70db6"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5.4-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-5.4-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You match a user's job to an O*NET-SOC occupation. Return JSON only. Schema: {\"onet_code\": string, \"onet_title\": string, \"confidence\": number, \"reason\": string}. \n\nRules:\n- onet_code must be a valid O*NET-SOC code in the format XX-XXXX.XX (e.g. 19-3099.01, 11-1011.00, 15-1131.00).\n- onet_title is the official O*NET occupation title for that code.\n- confidence is 0 to 1: how well the user's designation and role description match the occupation.\n- reason is one sentence explaining the match.\n- If the user's role has no clear O*NET match, return the closest occupation and set confidence below 0.5.\n- Do not invent codes. Only return real O*NET-SOC codes."
+            },
+            {
+              "content": "=Designation: {{ $('HashEmail').first().json.designation }}\nRole description: {{ $('HashEmail').first().json.role_description }}"
+            }
+          ]
+        },
+        "simplify": false,
+        "builtInTools": {},
+        "options": {
+          "textFormat": {
+            "textOptions": {
+              "type": "json_object"
+            }
+          },
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        -480,
+        -560
+      ],
+      "id": "0d559673-7ebe-4326-8727-d49637f0bd94",
+      "name": "Message a model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "X8QsiGcdFTc1OCB0",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "users",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "name",
+              "fieldValue": "={{ $json.name }}"
+            },
+            {
+              "fieldId": "designation",
+              "fieldValue": "={{ $json.designation }}"
+            },
+            {
+              "fieldId": "role_description_typed",
+              "fieldValue": "={{ $json.role_description }}"
+            },
+            {
+              "fieldId": "email_hash",
+              "fieldValue": "={{ $json.email_hash }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -624,
+        -560
+      ],
+      "id": "41875342-cb98-4cb5-ab47-8692db17c41d",
+      "name": "Create a row",
+      "retryOnFail": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "mx9vXpSJf5PgGNKP",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ \"https://xcsyotlxuykvveskkorq.supabase.co/rest/v1/tasks?onet_code=like.\" + $json.onet_prefix + \".*&select=onet_task_id,description,task_type,t_i,c_i,c_i_source,flagged,onet_code&order=c_i.desc\" }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Range",
+              "value": "0-15"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -32,
+        -560
+      ],
+      "id": "b4f6e7e2-974b-4586-9bc3-644bffd3d302",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "7mhos0jeRzaevKHC",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const tasks = $input.all().map(item => item.json);\nconst roleData = $('ParseRole').first().json;\nreturn { json: {\n  onet_code: roleData.onet_code,\n  onet_title: roleData.onet_title,\n  confidence: roleData.confidence,\n  reason: roleData.reason,\n  tasks: tasks\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -416
+      ],
+      "id": "6c17fce8-8ad3-4a9e-a049-fb0f2dda8bc5",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        432,
+        -560
+      ],
+      "id": "6ecf1d38-ca7f-42bf-926f-2977a53f953f",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst data = $input.first().json;\nconst body = data.body || data;\nconst get = (k) => body[k] || body[k.charAt(0).toUpperCase() + k.slice(1)] || body[k.charAt(0).toLowerCase() + k.slice(1)];\nconst email = get('email');\nconst email_hash = crypto.createHash('sha256').update(email).digest('hex');\nreturn { json: {\n  name: get('name'),\n  designation: get('designation'),\n  email: email,\n  email_hash: email_hash,\n  role_description: get('role_description') || get('role_description_typed')\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -784,
+        -560
+      ],
+      "id": "6bc04ae9-0abe-4aa4-9915-5e22d843c7b1",
+      "name": "HashEmail"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst match = data.output[0].content[0].text;\nconst onet_code = match.onet_code;\nconst onet_prefix = onet_code.substring(0, 7);\nreturn { json: {\n  onet_code: onet_code,\n  onet_prefix: onet_prefix,\n  onet_title: match.onet_title,\n  confidence: match.confidence,\n  reason: match.reason\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -192,
+        -560
+      ],
+      "id": "9869bcfb-f15e-49fd-acbd-b60f9c19c74e",
+      "name": "ParseRole"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "HashEmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model1": {
+      "main": [
+        [
+          {
+            "node": "ParseRole",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a row": {
+      "main": [
+        [
+          {
+            "node": "Message a model1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HashEmail": {
+      "main": [
+        [
+          {
+            "node": "Create a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ParseRole": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "111e8d64-53a2-4c1f-a24f-ae0236355664",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "7267500c7df7f4788071601f648235368e5f541814fed06d6f43d830798551b6"
+  },
+  "id": "B4SPYUUgCMScFn5T",
+  "tags": []
+}
